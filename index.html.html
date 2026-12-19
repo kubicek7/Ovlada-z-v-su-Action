@@ -1,0 +1,1142 @@
+<!DOCTYPE html>
+<html lang="cs" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ovladač LED závěsu 20×20 (Hello Fairy / Web Bluetooth)</title>
+    <!-- Načtení Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Font: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        slate: {
+                            850: '#151e2e',
+                            925: '#0c121e',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #090d16;
+            color: #e2e8f0;
+            user-select: none; /* Zabrání označování textu při kreslení tažením */
+        }
+
+        /* Vlastní styly pro posuvníky (sliders) */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: #1e293b;
+            height: 6px;
+            border-radius: 9999px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+            transition: transform 0.1s;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+        }
+
+        /* Realistická LED mřížka */
+        .led-grid-container {
+            background: radial-gradient(circle at center, #111827 0%, #05080f 100%);
+            box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.9), 0 10px 30px rgba(0, 0, 0, 0.5);
+            position: relative;
+        }
+
+        .led-grid {
+            display: grid;
+            grid-template-columns: repeat(20, 1fr);
+            gap: 4px;
+            width: 100%;
+            max-width: 560px;
+            aspect-ratio: 1 / 1;
+            margin: 0 auto;
+        }
+
+        @media (min-width: 640px) {
+            .led-grid {
+                gap: 6px;
+            }
+        }
+
+        .led-cell {
+            border-radius: 50%;
+            background-color: #1e293b;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            cursor: crosshair;
+            transition: background-color 0.08s ease, box-shadow 0.08s ease, transform 0.08s ease;
+            position: relative;
+        }
+
+        .led-cell:hover {
+            transform: scale(1.15);
+            z-index: 10;
+            border-color: rgba(255, 255, 255, 0.4);
+        }
+
+        /* Scrollbar pro konzoli */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased selection:bg-sky-500 selection:text-white">
+
+    <!-- Oznamovací banner (Toast notifikace místo alert()) -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Upozorňovací banner pro iframe nebo file:// -->
+    <div id="env-warning-banner" class="hidden bg-amber-500/15 border-b border-amber-500/30 text-amber-200 px-4 py-2.5 text-xs sm:text-sm">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+                <svg class="w-5 h-5 text-amber-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
+                </svg>
+                <span id="env-warning-text">
+                    Web Bluetooth nemusí fungovat v náhledu (iframe) nebo při otevření přes <code>file://</code>. Spusťte soubor přes lokální server.
+                </span>
+            </div>
+            <button id="btn-copy-server-cmd" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-100 font-mono text-xs transition shrink-0">
+                <span>python -m http.server 8000</span>
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+                </svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- HORNÍ LIŠTA -->
+    <header class="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 sticky top-0 z-40">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-4">
+            <!-- Logo a název -->
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20">
+                    <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold text-white leading-tight">LED Závěs 20×20</h1>
+                    <p class="text-xs text-slate-400">Hello Fairy / Web Bluetooth (PC)</p>
+                </div>
+            </div>
+
+            <!-- Ovládání připojení a napájení -->
+            <div class="flex flex-wrap items-center gap-2.5 sm:gap-3.5">
+                <!-- Indikátor stavu -->
+                <div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-850 border border-slate-700/80 text-sm">
+                    <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]"></span>
+                    <span id="status-text" class="text-slate-300 font-medium text-xs sm:text-sm">Testovací režim</span>
+                </div>
+
+                <!-- Přepínač Testovací režim (Simulace) -->
+                <label class="flex items-center gap-2 cursor-pointer text-xs sm:text-sm text-slate-300 bg-slate-850 px-3 py-1.5 rounded-xl border border-slate-700/80 hover:border-slate-600 transition">
+                    <input type="checkbox" id="sim-mode-toggle" checked class="sr-only peer">
+                    <div class="relative w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500"></div>
+                    <span>Simulace</span>
+                </label>
+
+                <!-- Tlačítko Bluetooth -->
+                <button id="btn-connect" class="flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-medium text-sm shadow-lg shadow-sky-600/25 transition">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
+                    </svg>
+                    <span id="btn-connect-text">Připojit závěs</span>
+                </button>
+
+                <!-- Hlavní vypínač ON/OFF -->
+                <button id="btn-power" title="Zapnout / Vypnout závěs" class="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-semibold text-sm shadow-lg shadow-emerald-600/25 transition">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 3v9m6.36-5.36a9 9 0 11-12.72 0"></path>
+                    </svg>
+                    <span id="btn-power-text">ZAPNUTO</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- HLAVNÍ PRACOVNÍ PLOCHA -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        <!-- LEVÁ / STŘEDNÍ ČÁST: Interaktivní LED mřížka -->
+        <section class="lg:col-span-7 flex flex-col gap-4">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 led-grid-container flex flex-col items-center">
+                <div class="w-full flex items-center justify-between mb-4">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Živý náhled (400 LED)</span>
+                        <span id="active-effect-badge" class="hidden px-2 py-0.5 text-[11px] font-semibold bg-sky-500/20 text-sky-400 border border-sky-500/30 rounded-full">Efekt běží</span>
+                    </div>
+                    <span class="text-xs text-slate-500">Kliknutím a tažením kreslíte</span>
+                </div>
+
+                <!-- 20x20 Mřížka generovaná v JS -->
+                <div id="led-grid" class="led-grid" oncontextmenu="return false;"></div>
+
+                <!-- Indikátor vypnutého stavu -->
+                <div id="power-off-overlay" class="hidden mt-3 text-xs font-medium text-rose-400 flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+                    Závěs je aktuálně vypnutý (ON/OFF)
+                </div>
+            </div>
+
+            <!-- Sekce: Přednastavené efekty a scény -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+                        <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"></path>
+                        </svg>
+                        Rychlé efekty a animace
+                    </h2>
+                    <button id="btn-stop-effect" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 hover:text-rose-400 text-slate-300 border border-slate-700 transition">
+                        ⏹ Zastavit animaci
+                    </button>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    <button data-effect="rainbow" class="effect-btn flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700/80 hover:border-sky-500/50 transition active:scale-95">
+                        <span class="text-xl">🌈</span>
+                        <span class="text-xs font-medium text-slate-200">Duha</span>
+                    </button>
+                    <button data-effect="wave" class="effect-btn flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700/80 hover:border-cyan-500/50 transition active:scale-95">
+                        <span class="text-xl">🌊</span>
+                        <span class="text-xs font-medium text-slate-200">Vlna</span>
+                    </button>
+                    <button data-effect="heart" class="effect-btn flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700/80 hover:border-rose-500/50 transition active:scale-95">
+                        <span class="text-xl">❤️</span>
+                        <span class="text-xs font-medium text-slate-200">Srdce</span>
+                    </button>
+                    <button data-effect="blink" class="effect-btn flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700/80 hover:border-amber-500/50 transition active:scale-95">
+                        <span class="text-xl">✨</span>
+                        <span class="text-xs font-medium text-slate-200">Blikání</span>
+                    </button>
+                    <button data-effect="snow" class="effect-btn flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl bg-slate-850 hover:bg-slate-800 border border-slate-700/80 hover:border-sky-300/50 transition active:scale-95">
+                        <span class="text-xl">❄️</span>
+                        <span class="text-xs font-medium text-slate-200">Sníh</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- PRAVÁ ČÁST: Ovládací panel -->
+        <aside class="lg:col-span-5 flex flex-col gap-5">
+            
+            <!-- Výběr barvy -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <h2 class="text-sm font-semibold text-white mb-3">Barva světla</h2>
+                <div class="flex items-center gap-4 mb-4">
+                    <div class="relative w-14 h-14 rounded-xl overflow-hidden border-2 border-slate-700 shadow-inner shrink-0">
+                        <input type="color" id="color-picker" value="#38bdf8" class="absolute -inset-2 w-20 h-20 cursor-pointer border-0 bg-transparent">
+                    </div>
+                    <div class="flex-1">
+                        <label class="text-xs text-slate-400 block mb-1">Aktuální HEX barva</label>
+                        <input type="text" id="color-hex-input" value="#38BDF8" maxlength="7" class="w-full bg-slate-850 border border-slate-700 rounded-lg px-3 py-1.5 text-sm font-mono text-white uppercase focus:outline-none focus:border-sky-500">
+                    </div>
+                </div>
+                <!-- Rychlá paleta -->
+                <div class="flex flex-wrap gap-2">
+                    <button class="palette-btn w-8 h-8 rounded-lg border border-white/10 transition hover:scale-110" style="background:#ef4444" data-color="#ef4444" title="Červená"></button>
+                    <button class="palette-btn w-8 h-8 rounded-lg border border-white/10 transition hover:scale-110" style="background:#22c55e" data-color="#22c55e" title="Zelená"></button>
+                    <button class="palette-btn w-8 h-8 rounded-lg border border-white/10 transition hover:scale-110" style="background:#3b82f6" data-color="#3b82f6" title="Modrá"></button>
+                    <button class="palette-btn w-8 h-8 rounded-lg border border-white/10 transition hover:scale-110" style="background:#eab308" data-color="#eab308" title="Žlutá"></button>
+                    <button class="palette-btn w-8 h-8 rounded-lg border border-white/10 transition hover:scale-110" style="background:#a855f7" data-color="#a855f7" title="Fialová"></button>
+                    <button class="palette-btn w-8 h-8 rounded-lg border border-white/10 transition hover:scale-110" style="background:#06b6d4" data-color="#06b6d4" title="Azurová"></button>
+                    <button class="palette-btn w-8 h-8 rounded-lg border border-white/10 transition hover:scale-110" style="background:#ffedd5" data-color="#ffedd5" title="Teplá bílá"></button>
+                    <button class="palette-btn w-8 h-8 rounded-lg border border-white/10 transition hover:scale-110" style="background:#ffffff" data-color="#ffffff" title="Studená bílá"></button>
+                </div>
+            </div>
+
+            <!-- Nástroje kreslení -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <h2 class="text-sm font-semibold text-white mb-3">Nástroje pro kreslení</h2>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <button id="tool-brush" class="tool-btn active flex flex-col items-center justify-center p-2.5 rounded-xl bg-sky-600/20 border border-sky-500 text-sky-400 text-xs font-medium gap-1 transition">
+                        <span class="text-base">🖌️</span>
+                        Štětec
+                    </button>
+                    <button id="tool-eraser" class="tool-btn flex flex-col items-center justify-center p-2.5 rounded-xl bg-slate-850 border border-slate-700 text-slate-300 hover:bg-slate-800 text-xs font-medium gap-1 transition">
+                        <span class="text-base">🧹</span>
+                        Guma
+                    </button>
+                    <button id="tool-fill" class="tool-btn flex flex-col items-center justify-center p-2.5 rounded-xl bg-slate-850 border border-slate-700 text-slate-300 hover:bg-slate-800 text-xs font-medium gap-1 transition">
+                        <span class="text-base">🪣</span>
+                        Výplň
+                    </button>
+                    <button id="tool-clear" class="flex flex-col items-center justify-center p-2.5 rounded-xl bg-slate-850 border border-slate-700 text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/40 text-xs font-medium gap-1 transition">
+                        <span class="text-base">🗑️</span>
+                        Vyčistit
+                    </button>
+                </div>
+            </div>
+
+            <!-- Jas a rychlost -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col gap-4">
+                <div>
+                    <div class="flex justify-between text-xs mb-2">
+                        <span class="font-semibold text-slate-300">Jas (Brightness)</span>
+                        <span id="brightness-val" class="font-mono text-sky-400">100 %</span>
+                    </div>
+                    <input type="range" id="brightness-slider" min="0" max="100" value="100" class="w-full">
+                </div>
+                <div>
+                    <div class="flex justify-between text-xs mb-2">
+                        <span class="font-semibold text-slate-300">Rychlost animací</span>
+                        <span id="speed-val" class="font-mono text-sky-400">50 %</span>
+                    </div>
+                    <input type="range" id="speed-slider" min="10" max="100" value="50" class="w-full">
+                </div>
+
+                <!-- Odeslat vzor -->
+                <button id="btn-send-pattern" class="mt-1 w-full py-3 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 active:scale-[0.98] text-white font-semibold text-sm shadow-lg shadow-sky-600/20 flex items-center justify-center gap-2 transition">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path>
+                    </svg>
+                    Odeslat vzor do závěsu
+                </button>
+            </div>
+
+        </aside>
+
+        <!-- TECHNICKÝ PANEL / NASTAVENÍ BLUETOOTH A HEX KONZOLE -->
+        <section class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+            <button id="toggle-tech-panel" class="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-slate-850/50 transition">
+                <div class="flex items-center gap-2.5">
+                    <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+                    </svg>
+                    <span class="text-sm font-semibold text-white">Technické nastavení Bluetooth (UUID, zápis, Notify) &amp; HEX Konzole</span>
+                </div>
+                <svg id="tech-chevron" class="w-4 h-4 text-slate-400 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                </svg>
+            </button>
+
+            <div id="tech-panel-content" class="border-t border-slate-800 p-5 grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <!-- UUID & BLE Nastavení -->
+                <div class="lg:col-span-5 flex flex-col gap-3">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-semibold text-slate-200 uppercase tracking-wider">Konfigurace BLE (ukládáno v prohlížeči)</span>
+                        <button id="btn-reset-uuids" class="text-[11px] text-sky-400 hover:underline">Obnovit výchozí</button>
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-slate-400 block mb-1">Service UUID</label>
+                        <input type="text" id="service-uuid" class="w-full bg-slate-925 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-sky-300 focus:outline-none focus:border-sky-500">
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-slate-400 block mb-1">Write Characteristic UUID (READ, WRITE, WRITE NO RESPONSE)</label>
+                        <input type="text" id="char-write-uuid" class="w-full bg-slate-925 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-sky-300 focus:outline-none focus:border-sky-500">
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-slate-400 block mb-1">Notify Characteristic UUID (příchozí data)</label>
+                        <input type="text" id="char-notify-uuid" class="w-full bg-slate-925 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-sky-300 focus:outline-none focus:border-sky-500">
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <div>
+                            <label class="text-xs font-medium text-slate-400 block mb-1">Režim zápisu</label>
+                            <select id="write-mode" class="w-full bg-slate-925 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500">
+                                <option value="auto">Automaticky (preferovat Write Without Response)</option>
+                                <option value="no-response">Pouze Write Without Response</option>
+                                <option value="with-response">Pouze Write</option>
+                            </select>
+                        </div>
+                        <div class="flex items-end">
+                            <label class="w-full flex items-center justify-between gap-2 cursor-pointer text-xs text-slate-300 bg-slate-925 px-3 py-1.5 rounded-lg border border-slate-700 hover:border-slate-600 transition">
+                                <span>Notify listener (RX)</span>
+                                <input type="checkbox" id="notify-toggle" checked class="sr-only peer">
+                                <div class="relative w-8 h-4 bg-slate-700 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-500"></div>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- HEX Konzole a ruční odeslání -->
+                <div class="lg:col-span-7 flex flex-col gap-3">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-semibold text-slate-200 uppercase tracking-wider">HEX Konzole (TX / RX / ERR / INFO)</span>
+                        <button id="btn-clear-log" class="text-[11px] text-slate-400 hover:text-white">Smazat log</button>
+                    </div>
+                    <div id="hex-console" class="bg-slate-925 border border-slate-800 rounded-xl p-3 h-52 overflow-y-auto custom-scrollbar font-mono text-[11px] leading-relaxed flex flex-col gap-1"></div>
+
+                    <!-- Ruční odeslání HEX příkazu -->
+                    <div class="flex flex-col sm:flex-row gap-2">
+                        <input type="text" id="manual-hex-input" placeholder="Zadejte HEX příkaz, např. AA 55 01 00 EF" class="flex-1 bg-slate-925 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-sky-500">
+                        <button id="btn-send-manual-hex" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-semibold text-xs transition shrink-0">
+                            Odeslat HEX
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- JAVASCRIPT LOGIKA -->
+    <script>
+        // --- VÝCHOZÍ UUID Z nRF CONNECT UŽIVATELE ---
+        const DEFAULT_UUIDS = {
+            service: '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+            write: '49535343-8841-43f4-a8d4-ecbe34729bb3',
+            notify: '49535343-1e4d-4bd9-ba61-23c647249616'
+        };
+        const STORAGE_KEY = 'hello_fairy_20x20_ble_config_v1';
+
+        // --- STAV APLIKACE ---
+        const GRID_SIZE = 20;
+        const TOTAL_LEDS = GRID_SIZE * GRID_SIZE;
+        let ledColors = new Array(TOTAL_LEDS).fill('#000000');
+
+        let isPowerOn = true;
+        let isSimMode = true;
+        let currentTool = 'brush'; // 'brush' | 'eraser'
+        let currentColor = '#38bdf8';
+        let brightness = 100;
+        let effectSpeed = 50;
+        let isDrawing = false;
+
+        // Efekty
+        let activeEffectInterval = null;
+        let activeEffectName = null;
+        let effectTick = 0;
+
+        // Bluetooth proměnné
+        let bleDevice = null;
+        let bleServer = null;
+        let bleWriteChar = null;
+        let bleNotifyChar = null;
+        let isNotifyActive = false;
+
+        // --- DOM ELEMENTY ---
+        const gridEl = document.getElementById('led-grid');
+        const statusDot = document.getElementById('status-dot');
+        const statusText = document.getElementById('status-text');
+        const simToggle = document.getElementById('sim-mode-toggle');
+        const btnConnect = document.getElementById('btn-connect');
+        const btnConnectText = document.getElementById('btn-connect-text');
+        const btnPower = document.getElementById('btn-power');
+        const btnPowerText = document.getElementById('btn-power-text');
+        const powerOffOverlay = document.getElementById('power-off-overlay');
+        const activeEffectBadge = document.getElementById('active-effect-badge');
+
+        const colorPicker = document.getElementById('color-picker');
+        const colorHexInput = document.getElementById('color-hex-input');
+        const brightnessSlider = document.getElementById('brightness-slider');
+        const brightnessVal = document.getElementById('brightness-val');
+        const speedSlider = document.getElementById('speed-slider');
+        const speedVal = document.getElementById('speed-val');
+
+        const serviceUuidInput = document.getElementById('service-uuid');
+        const writeUuidInput = document.getElementById('char-write-uuid');
+        const notifyUuidInput = document.getElementById('char-notify-uuid');
+        const writeModeSelect = document.getElementById('write-mode');
+        const notifyToggle = document.getElementById('notify-toggle');
+        const hexConsole = document.getElementById('hex-console');
+        const manualHexInput = document.getElementById('manual-hex-input');
+
+        // --- KONTROLA PROSTŘEDÍ (iframe / file://) ---
+        function checkEnvironment() {
+            const isInIframe = window.self !== window.top;
+            const isFileProtocol = window.location.protocol === 'file:';
+            const banner = document.getElementById('env-warning-banner');
+            const textEl = document.getElementById('env-warning-text');
+
+            if (isInIframe || isFileProtocol) {
+                banner.classList.remove('hidden');
+                if (isInIframe) {
+                    textEl.innerHTML = 'Stránka běží ve vloženém rámci (<strong>iframe</strong>), kde bývá Web Bluetooth zablokován (<em>permissions policy</em>). Stáhněte HTML a spusťte ho přes lokální server:';
+                } else {
+                    textEl.innerHTML = 'Soubor je otevřen přes <strong>file://</strong>, kde Chrome/Edge může blokovat Web Bluetooth. Spusťte ve složce se souborem lokální server:';
+                }
+            }
+        }
+
+        document.getElementById('btn-copy-server-cmd').addEventListener('click', () => {
+            const cmd = 'python -m http.server 8000';
+            const temp = document.createElement('textarea');
+            temp.value = cmd;
+            document.body.appendChild(temp);
+            temp.select();
+            try {
+                document.execCommand('copy');
+                showToast('Příkaz zkopírován do schránky!', 'success');
+            } catch (e) {
+                showToast('Nepodařilo se zkopírovat příkaz.', 'error');
+            }
+            document.body.removeChild(temp);
+        });
+
+        // --- NAČTENÍ A UKLÁDÁNÍ UUID DO localStorage ---
+        function loadConfig() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                const cfg = raw ? JSON.parse(raw) : {};
+                serviceUuidInput.value = cfg.service || DEFAULT_UUIDS.service;
+                writeUuidInput.value = cfg.write || DEFAULT_UUIDS.write;
+                notifyUuidInput.value = cfg.notify || DEFAULT_UUIDS.notify;
+                if (cfg.writeMode) writeModeSelect.value = cfg.writeMode;
+            } catch (e) {
+                serviceUuidInput.value = DEFAULT_UUIDS.service;
+                writeUuidInput.value = DEFAULT_UUIDS.write;
+                notifyUuidInput.value = DEFAULT_UUIDS.notify;
+            }
+        }
+
+        function saveConfig() {
+            try {
+                const cfg = {
+                    service: serviceUuidInput.value.trim().toLowerCase(),
+                    write: writeUuidInput.value.trim().toLowerCase(),
+                    notify: notifyUuidInput.value.trim().toLowerCase(),
+                    writeMode: writeModeSelect.value
+                };
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+            } catch (e) {
+                console.warn('Nelze uložit do localStorage:', e);
+            }
+        }
+
+        [serviceUuidInput, writeUuidInput, notifyUuidInput, writeModeSelect].forEach(el => {
+            el.addEventListener('change', () => {
+                saveConfig();
+                logMessage('INFO', 'Konfigurace UUID / režimu uložena do localStorage.');
+            });
+        });
+
+        document.getElementById('btn-reset-uuids').addEventListener('click', () => {
+            serviceUuidInput.value = DEFAULT_UUIDS.service;
+            writeUuidInput.value = DEFAULT_UUIDS.write;
+            notifyUuidInput.value = DEFAULT_UUIDS.notify;
+            writeModeSelect.value = 'auto';
+            saveConfig();
+            showToast('Výchozí UUID z nRF Connect obnovena.', 'info');
+            logMessage('INFO', 'Obnovena výchozí UUID (Hello Fairy).');
+        });
+
+        // --- INICIALIZACE MŘÍŽKY 20x20 ---
+        const ledCells = [];
+
+        function initGrid() {
+            gridEl.innerHTML = '';
+            for (let i = 0; i < TOTAL_LEDS; i++) {
+                const cell = document.createElement('div');
+                cell.className = 'led-cell';
+                cell.dataset.index = i;
+
+                cell.addEventListener('mousedown', (e) => {
+                    e.preventDefault();
+                    stopEffect();
+                    isDrawing = true;
+                    applyTool(i);
+                });
+
+                cell.addEventListener('mouseenter', () => {
+                    if (isDrawing) {
+                        applyTool(i);
+                    }
+                });
+
+                cell.addEventListener('touchstart', (e) => {
+                    e.preventDefault();
+                    stopEffect();
+                    applyTool(i);
+                });
+
+                gridEl.appendChild(cell);
+                ledCells.push(cell);
+            }
+            drawHeartPattern(1);
+        }
+
+        window.addEventListener('mouseup', () => { isDrawing = false; });
+
+        // --- KRESLENÍ A VYKRESLOVÁNÍ ---
+        function applyTool(index) {
+            if (currentTool === 'brush') {
+                setLedColor(index, currentColor);
+            } else if (currentTool === 'eraser') {
+                setLedColor(index, '#000000');
+            }
+        }
+
+        function setLedColor(index, hex) {
+            ledColors[index] = hex;
+            renderCell(index);
+        }
+
+        function renderAllCells() {
+            for (let i = 0; i < TOTAL_LEDS; i++) {
+                renderCell(i);
+            }
+        }
+
+        function renderCell(index) {
+            const cell = ledCells[index];
+            const hex = ledColors[index];
+
+            if (!isPowerOn || hex === '#000000' || hex === '#000') {
+                cell.style.backgroundColor = '#1a2234';
+                cell.style.boxShadow = 'none';
+                cell.style.borderColor = 'rgba(255, 255, 255, 0.04)';
+                return;
+            }
+
+            const opacity = Math.max(0.1, brightness / 100);
+            const rgba = hexToRgba(hex, opacity);
+            const glowRadius = 4 + (brightness / 100) * 10;
+
+            cell.style.backgroundColor = rgba;
+            cell.style.borderColor = 'rgba(255, 255, 255, 0.35)';
+            cell.style.boxShadow = `0 0 ${glowRadius}px ${rgba}, inset 0 0 4px rgba(255,255,255,0.5)`;
+        }
+
+        function hexToRgba(hex, alpha) {
+            const cleanHex = hex.replace('#', '');
+            const r = parseInt(cleanHex.substring(0, 2), 16) || 0;
+            const g = parseInt(cleanHex.substring(2, 4), 16) || 0;
+            const b = parseInt(cleanHex.substring(4, 6), 16) || 0;
+            return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+        }
+
+        function hexToRgbArray(hex) {
+            const cleanHex = hex.replace('#', '');
+            return [
+                parseInt(cleanHex.substring(0, 2), 16) || 0,
+                parseInt(cleanHex.substring(2, 4), 16) || 0,
+                parseInt(cleanHex.substring(4, 6), 16) || 0
+            ];
+        }
+
+        // --- NOTIFIKACE (Toast) ---
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colors = {
+                info: 'bg-slate-800 border-slate-700 text-sky-400',
+                success: 'bg-emerald-950/90 border-emerald-700/80 text-emerald-300',
+                warning: 'bg-amber-950/90 border-amber-700/80 text-amber-300',
+                error: 'bg-rose-950/90 border-rose-700/80 text-rose-300'
+            };
+
+            toast.className = `px-4 py-2.5 rounded-xl border shadow-xl text-xs font-medium backdrop-blur-md transition-all duration-300 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        // --- HEX KONZOLE / LOG ---
+        function formatHex(byteArray) {
+            return Array.from(byteArray)
+                .map(b => b.toString(16).toUpperCase().padStart(2, '0'))
+                .join(' ');
+        }
+
+        function logMessage(type, text, bytes = null) {
+            const time = new Date().toLocaleTimeString('cs-CZ', { hour12: false });
+            const row = document.createElement('div');
+
+            let badgeClass = 'text-sky-400';
+            if (type === 'TX') badgeClass = 'text-emerald-400';
+            else if (type === 'RX') badgeClass = 'text-purple-400';
+            else if (type === 'ERR') badgeClass = 'text-rose-400';
+            else if (type === 'INFO') badgeClass = 'text-amber-400';
+
+            const hexPart = bytes ? ` <span class="text-sky-300">${formatHex(bytes)}</span>` : '';
+            row.innerHTML = `<span class="text-slate-600">[${time}]</span> <span class="${badgeClass} font-bold">${type}</span> <span class="text-slate-300">${text}</span>${hexPart}`;
+            hexConsole.appendChild(row);
+            hexConsole.scrollTop = hexConsole.scrollHeight;
+        }
+
+        document.getElementById('btn-clear-log').addEventListener('click', () => {
+            hexConsole.innerHTML = '';
+            logMessage('INFO', 'Log byl vyčištěn.');
+        });
+
+        // --- POMOCNÁ FUNKCE PRO PAUZU ---
+        const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+        // --- STABILNÍ PŘIPOJENÍ A KOMUNIKACE (Web Bluetooth) ---
+        async function connectWithRetry(device, serviceUuid, writeUuid, notifyUuid) {
+            const maxAttempts = 3;
+            const delays = [600, 1000, 1500];
+
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+                try {
+                    logMessage('INFO', `Pokus o připojení GATT ${attempt}/${maxAttempts}...`);
+                    bleServer = await device.gatt.connect();
+
+                    // Stabilizační pauza 600 ms před dotazem na služby (proti chybě 'GATT Server is disconnected')
+                    logMessage('INFO', 'GATT připojen, čekám 600 ms na stabilizaci...');
+                    await sleep(600);
+
+                    if (!bleServer.connected) {
+                        throw new Error('GATT server se během stabilizace odpojil.');
+                    }
+
+                    const service = await bleServer.getPrimaryService(serviceUuid);
+                    bleWriteChar = await service.getCharacteristic(writeUuid);
+
+                    // Volitelné připojení Notify charakteristiky
+                    try {
+                        bleNotifyChar = await service.getCharacteristic(notifyUuid);
+                        if (notifyToggle.checked) {
+                            await enableNotify();
+                        }
+                    } catch (notifyErr) {
+                        logMessage('INFO', `Notify charakteristika není dostupná nebo přeskočena (${notifyErr.message}).`);
+                    }
+
+                    return true;
+                } catch (err) {
+                    logMessage('ERR', `Pokus ${attempt} selhal: ${err.message}`);
+                    if (attempt < maxAttempts) {
+                        const backoff = delays[attempt - 1] || 1000;
+                        logMessage('INFO', `Opakuji za ${backoff} ms...`);
+                        await sleep(backoff);
+                    } else {
+                        throw err;
+                    }
+                }
+            }
+        }
+
+        async function enableNotify() {
+            if (!bleNotifyChar || isNotifyActive) return;
+            try {
+                bleNotifyChar.addEventListener('characteristicvaluechanged', handleNotification);
+                await bleNotifyChar.startNotifications();
+                isNotifyActive = true;
+                logMessage('INFO', 'Notify listener (RX) aktivován.');
+            } catch (err) {
+                logMessage('ERR', `Nelze aktivovat Notify: ${err.message}`);
+            }
+        }
+
+        async function disableNotify() {
+            if (!bleNotifyChar || !isNotifyActive) return;
+            try {
+                await bleNotifyChar.stopNotifications();
+                bleNotifyChar.removeEventListener('characteristicvaluechanged', handleNotification);
+                isNotifyActive = false;
+                logMessage('INFO', 'Notify listener (RX) vypnut.');
+            } catch (err) {
+                logMessage('ERR', `Chyba při vypínání Notify: ${err.message}`);
+            }
+        }
+
+        function handleNotification(event) {
+            const value = event.target.value;
+            const bytes = new Uint8Array(value.buffer);
+            logMessage('RX', 'Příchozí data:', bytes);
+        }
+
+        notifyToggle.addEventListener('change', async (e) => {
+            if (e.target.checked) {
+                await enableNotify();
+            } else {
+                await disableNotify();
+            }
+        });
+
+        async function sendBleBytes(label, byteArray) {
+            const bytes = new Uint8Array(byteArray);
+            logMessage('TX', `${label}${isSimMode ? ' (SIM)' : ''}:`, bytes);
+
+            if (isSimMode) return;
+
+            if (!bleWriteChar || !bleServer || !bleServer.connected) {
+                showToast('Závěs není připojen přes Bluetooth!', 'warning');
+                logMessage('ERR', 'Nelze odeslat data – GATT není připojen.');
+                return;
+            }
+
+            const mode = writeModeSelect.value;
+            try {
+                if (mode === 'no-response') {
+                    await bleWriteChar.writeValueWithoutResponse(bytes);
+                } else if (mode === 'with-response') {
+                    await bleWriteChar.writeValueWithResponse
+                        ? await bleWriteChar.writeValueWithResponse(bytes)
+                        : await bleWriteChar.writeValue(bytes);
+                } else {
+                    // auto: preferovat Write Without Response
+                    if (bleWriteChar.properties.writeWithoutResponse && bleWriteChar.writeValueWithoutResponse) {
+                        await bleWriteChar.writeValueWithoutResponse(bytes);
+                    } else if (bleWriteChar.writeValueWithResponse) {
+                        await bleWriteChar.writeValueWithResponse(bytes);
+                    } else {
+                        await bleWriteChar.writeValue(bytes);
+                    }
+                }
+            } catch (err) {
+                logMessage('ERR', `Chyba zápisu (${mode}): ${err.message}`);
+                showToast('Nepodařilo se odeslat příkaz do závěsu.', 'error');
+            }
+        }
+
+        btnConnect.addEventListener('click', async () => {
+            // Pokud už je připojeno -> odpojit
+            if (bleDevice && bleDevice.gatt.connected) {
+                bleDevice.gatt.disconnect();
+                return;
+            }
+
+            if (!navigator.bluetooth) {
+                showToast('Váš prohlížeč nepodporuje Web Bluetooth API. Použijte Chrome nebo Edge.', 'error');
+                logMessage('ERR', 'navigator.bluetooth není v tomto prohlížeči/kontextu dostupný.');
+                return;
+            }
+
+            const serviceUuid = serviceUuidInput.value.trim().toLowerCase();
+            const writeUuid = writeUuidInput.value.trim().toLowerCase();
+            const notifyUuid = notifyUuidInput.value.trim().toLowerCase();
+
+            try {
+                statusText.textContent = 'Vyhledávání...';
+                statusDot.className = 'w-2.5 h-2.5 rounded-full bg-sky-400 animate-ping';
+
+                bleDevice = await navigator.bluetooth.requestDevice({
+                    acceptAllDevices: true,
+                    optionalServices: [serviceUuid]
+                });
+
+                // DŮLEŽITÉ: Listener připojit JEŠTĚ PŘED voláním connect()
+                bleDevice.removeEventListener('gattserverdisconnected', onDisconnected);
+                bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
+
+                logMessage('INFO', `Vybráno zařízení: ${bleDevice.name || 'Neznámé'} (${bleDevice.id})`);
+
+                await connectWithRetry(bleDevice, serviceUuid, writeUuid, notifyUuid);
+
+                isSimMode = false;
+                simToggle.checked = false;
+                updateStatusUI('connected');
+                btnConnectText.textContent = 'Odpojit';
+                showToast(`Připojeno k: ${bleDevice.name || 'LED Závěs'}`, 'success');
+                logMessage('INFO', 'Zařízení je úspěšně připraveno k odesílání příkazů.');
+            } catch (err) {
+                updateStatusUI(isSimMode ? 'sim' : 'disconnected');
+                if (err.name !== 'NotFoundError') {
+                    showToast(`Chyba připojení: ${err.message}`, 'error');
+                    logMessage('ERR', err.message);
+                } else {
+                    logMessage('INFO', 'Výběr zařízení zrušen uživatelem.');
+                }
+            }
+        });
+
+        function onDisconnected() {
+            bleWriteChar = null;
+            bleNotifyChar = null;
+            isNotifyActive = false;
+            btnConnectText.textContent = 'Připojit závěs';
+            updateStatusUI(isSimMode ? 'sim' : 'disconnected');
+            showToast('Bluetooth zařízení bylo odpojeno.', 'warning');
+            logMessage('INFO', 'Událost: gattserverdisconnected.');
+        }
+
+        function updateStatusUI(state) {
+            if (state === 'connected') {
+                statusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]';
+                statusText.textContent = 'Připojeno';
+            } else if (state === 'sim') {
+                statusDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]';
+                statusText.textContent = 'Testovací režim';
+            } else {
+                statusDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+                statusText.textContent = 'Odpojeno';
+            }
+        }
+
+        simToggle.addEventListener('change', (e) => {
+            isSimMode = e.target.checked;
+            if (isSimMode) {
+                updateStatusUI('sim');
+                showToast('Zapnut testovací režim (Simulace)', 'info');
+            } else {
+                updateStatusUI((bleDevice && bleDevice.gatt.connected) ? 'connected' : 'disconnected');
+            }
+        });
+
+        // --- RUČNÍ ODESLÁNÍ HEX PŘÍKAZU ---
+        document.getElementById('btn-send-manual-hex').addEventListener('click', () => {
+            const raw = manualHexInput.value.replace(/[^0-9a-fA-F]/g, '');
+            if (!raw || raw.length % 2 !== 0) {
+                showToast('Zadejte platný HEX řetězec se sudým počtem znaků (např. AA 55 01 EF).', 'warning');
+                return;
+            }
+            const bytes = [];
+            for (let i = 0; i < raw.length; i += 2) {
+                bytes.push(parseInt(raw.substring(i, i + 2), 16));
+            }
+            sendBleBytes('Ruční příkaz', bytes);
+        });
+
+        // --- HLAVNÍ VYPÍNAČ ---
+        btnPower.addEventListener('click', () => {
+            isPowerOn = !isPowerOn;
+            if (isPowerOn) {
+                btnPower.className = 'flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-semibold text-sm shadow-lg shadow-emerald-600/25 transition';
+                btnPowerText.textContent = 'ZAPNUTO';
+                powerOffOverlay.classList.add('hidden');
+                sendBleBytes('Napájení ON', [0xAA, 0x55, 0x01, 0x01, 0xEF]);
+            } else {
+                btnPower.className = 'flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 active:scale-95 text-slate-300 font-semibold text-sm transition';
+                btnPowerText.textContent = 'VYPNUTO';
+                powerOffOverlay.classList.remove('hidden');
+                sendBleBytes('Napájení OFF', [0xAA, 0x55, 0x01, 0x00, 0xEF]);
+            }
+            renderAllCells();
+        });
+
+        // --- BARVA A NÁSTROJE ---
+        colorPicker.addEventListener('input', (e) => setColor(e.target.value));
+
+        colorHexInput.addEventListener('change', (e) => {
+            let val = e.target.value.trim();
+            if (!val.startsWith('#')) val = '#' + val;
+            if (/^#[0-9A-Fa-f]{6}$/.test(val)) setColor(val);
+        });
+
+        document.querySelectorAll('.palette-btn').forEach(btn => {
+            btn.addEventListener('click', () => setColor(btn.dataset.color));
+        });
+
+        function setColor(hex) {
+            currentColor = hex.toLowerCase();
+            colorPicker.value = currentColor;
+            colorHexInput.value = currentColor.toUpperCase();
+            const [r, g, b] = hexToRgbArray(currentColor);
+            sendBleBytes('Změna barvy', [0xAA, 0x55, 0x03, r, g, b, 0xEF]);
+        }
+
+        const toolBrush = document.getElementById('tool-brush');
+        const toolEraser = document.getElementById('tool-eraser');
+
+        function setActiveToolUI(tool) {
+            currentTool = tool;
+            [toolBrush, toolEraser].forEach(el => {
+                el.className = 'tool-btn flex flex-col items-center justify-center p-2.5 rounded-xl bg-slate-850 border border-slate-700 text-slate-300 hover:bg-slate-800 text-xs font-medium gap-1 transition';
+            });
+            const activeEl = tool === 'brush' ? toolBrush : toolEraser;
+            activeEl.className = 'tool-btn active flex flex-col items-center justify-center p-2.5 rounded-xl bg-sky-600/20 border border-sky-500 text-sky-400 text-xs font-medium gap-1 transition';
+        }
+
+        toolBrush.addEventListener('click', () => setActiveToolUI('brush'));
+        toolEraser.addEventListener('click', () => setActiveToolUI('eraser'));
+
+        document.getElementById('tool-fill').addEventListener('click', () => {
+            stopEffect();
+            ledColors.fill(currentColor);
+            renderAllCells();
+            const [r, g, b] = hexToRgbArray(currentColor);
+            sendBleBytes('Výplň barvou', [0xAA, 0x55, 0x03, r, g, b, 0xEF]);
+        });
+
+        document.getElementById('tool-clear').addEventListener('click', () => {
+            stopEffect();
+            ledColors.fill('#000000');
+            renderAllCells();
+            sendBleBytes('Vyčistit mřížku', [0xAA, 0x55, 0x03, 0x00, 0x00, 0x00, 0xEF]);
+        });
+
+        // --- JAS A RYCHLOST ---
+        brightnessSlider.addEventListener('input', (e) => {
+            brightness = parseInt(e.target.value, 10);
+            brightnessVal.textContent = `${brightness} %`;
+            renderAllCells();
+        });
+
+        brightnessSlider.addEventListener('change', () => {
+            sendBleBytes(`Jas ${brightness}%`, [0xAA, 0x55, 0x02, brightness, 0xEF]);
+        });
+
+        speedSlider.addEventListener('input', (e) => {
+            effectSpeed = parseInt(e.target.value, 10);
+            speedVal.textContent = `${effectSpeed} %`;
+            if (activeEffectName) startEffect(activeEffectName);
+        });
+
+        document.getElementById('btn-send-pattern').addEventListener('click', () => {
+            sendBleBytes('Hlavička 20×20 DIY vzoru', [0xAA, 0x55, 0x10, 0x90, 0x04, 0xEF]);
+            showToast(isSimMode ? 'Vzor potvrzen (Testovací režim).' : 'Hlavička vzoru odeslána do závěsu.', 'success');
+        });
+
+        // --- TECHNICKÝ PANEL ---
+        document.getElementById('toggle-tech-panel').addEventListener('click', () => {
+            document.getElementById('tech-panel-content').classList.toggle('hidden');
+            document.getElementById('tech-chevron').classList.toggle('rotate-180');
+        });
+
+        // --- RYCHLÉ EFEKTY A ANIMACE ---
+        document.querySelectorAll('.effect-btn').forEach(btn => {
+            btn.addEventListener('click', () => startEffect(btn.dataset.effect));
+        });
+
+        document.getElementById('btn-stop-effect').addEventListener('click', stopEffect);
+
+        function stopEffect() {
+            if (activeEffectInterval) {
+                clearInterval(activeEffectInterval);
+                activeEffectInterval = null;
+                activeEffectName = null;
+                activeEffectBadge.classList.add('hidden');
+            }
+        }
+
+        function startEffect(name) {
+            stopEffect();
+            activeEffectName = name;
+            activeEffectBadge.classList.remove('hidden');
+            effectTick = 0;
+
+            const delay = Math.max(40, 260 - (effectSpeed * 2.1));
+
+            if (name === 'snow') {
+                const flakes = Array.from({ length: 18 }, () => ({
+                    x: Math.floor(Math.random() * GRID_SIZE),
+                    y: Math.floor(Math.random() * GRID_SIZE)
+                }));
+                activeEffectInterval = setInterval(() => {
+                    ledColors.fill('#061126');
+                    flakes.forEach(f => {
+                        if (f.y >= 0 && f.y < GRID_SIZE) {
+                            ledColors[f.y * GRID_SIZE + f.x] = '#e0f2fe';
+                        }
+                        f.y++;
+                        if (f.y >= GRID_SIZE) {
+                            f.y = 0;
+                            f.x = Math.floor(Math.random() * GRID_SIZE);
+                        }
+                    });
+                    renderAllCells();
+                }, delay);
+            } else if (name === 'rainbow') {
+                activeEffectInterval = setInterval(() => {
+                    for (let y = 0; y < GRID_SIZE; y++) {
+                        for (let x = 0; x < GRID_SIZE; x++) {
+                            const hue = (x * 12 + y * 6 + effectTick * 8) % 360;
+                            ledColors[y * GRID_SIZE + x] = hslToHex(hue, 100, 50);
+                        }
+                    }
+                    effectTick++;
+                    renderAllCells();
+                }, delay);
+            } else if (name === 'wave') {
+                activeEffectInterval = setInterval(() => {
+                    for (let y = 0; y < GRID_SIZE; y++) {
+                        for (let x = 0; x < GRID_SIZE; x++) {
+                            const waveY = Math.sin((x + effectTick * 0.6) * 0.45) * 4 + 10;
+                            const dist = Math.abs(y - waveY);
+                            if (dist < 1.8) ledColors[y * GRID_SIZE + x] = '#38bdf8';
+                            else if (dist < 3.5) ledColors[y * GRID_SIZE + x] = '#0284c7';
+                            else ledColors[y * GRID_SIZE + x] = '#082f49';
+                        }
+                    }
+                    effectTick++;
+                    renderAllCells();
+                }, delay);
+            } else if (name === 'blink') {
+                activeEffectInterval = setInterval(() => {
+                    const on = effectTick % 2 === 0;
+                    ledColors.fill(on ? currentColor : '#000000');
+                    effectTick++;
+                    renderAllCells();
+                }, Math.max(150, delay * 2));
+            } else if (name === 'heart') {
+                activeEffectInterval = setInterval(() => {
+                    const pulse = (Math.sin(effectTick * 0.35) + 1) / 2;
+                    drawHeartPattern(pulse);
+                    effectTick++;
+                }, delay);
+            }
+
+            sendBleBytes(`Efekt: ${name}`, [0xAA, 0x55, 0x04, 0x01, 0xEF]);
+        }
+
+        function hslToHex(h, s, l) {
+            l /= 100;
+            const a = s * Math.min(l, 1 - l) / 100;
+            const f = n => {
+                const k = (n + h / 30) % 12;
+                const color = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+                return Math.round(255 * color).toString(16).padStart(2, '0');
+            };
+            return `#${f(0)}${f(8)}${f(4)}`;
+        }
+
+        function drawHeartPattern(pulse = 1) {
+            const heartMap = [
+                "00000000000000000000",
+                "00000000000000000000",
+                "00000111000011100000",
+                "00011111100111111000",
+                "00111111111111111100",
+                "00111111111111111100",
+                "00111111111111111100",
+                "00011111111111111000",
+                "00001111111111110000",
+                "00000111111111100000",
+                "00000011111111000000",
+                "00000001111110000000",
+                "00000000111100000000",
+                "00000000011000000000",
+                "00000000000000000000",
+                "00000000000000000000",
+                "00000000000000000000",
+                "00000000000000000000",
+                "00000000000000000000",
+                "00000000000000000000"
+            ];
+            const color = pulse > 0.5 ? '#f43f5e' : '#be123c';
+            for (let y = 0; y < GRID_SIZE; y++) {
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    ledColors[y * GRID_SIZE + x] = heartMap[y][x] === '1' ? color : '#000000';
+                }
+            }
+            renderAllCells();
+        }
+
+        // --- START APLIKACE ---
+        checkEnvironment();
+        loadConfig();
+        initGrid();
+        logMessage('INFO', 'Aplikace připravena v testovacím režimu (Simulace). Načtena UUID z nRF Connect.');
+    </script>
+</body>
+</html>
